@@ -43,7 +43,8 @@ class KnowledgeBase:
             try:
                 from .semantic import SemanticIndex
                 self.semantic=SemanticIndex([(c.text,c.source,c.chunk_id) for c in self.chunks],
-                    collection_name=os.getenv("CHROMA_COLLECTION","infradocs"))
+                    collection_name=os.getenv("CHROMA_COLLECTION","infradocs"),
+                    persist_dir=os.getenv("CHROMA_PERSIST_DIR",".chroma"))
             except Exception as exc:
                 self.semantic_error=type(exc).__name__
 
