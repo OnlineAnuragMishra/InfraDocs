@@ -4,7 +4,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from fastapi import HTTPException
+
 from infradocs.api import AskRequest, ask, health
+from infradocs.service import clear_api_knowledge_base_cache, get_api_knowledge_base
 
 
 class InfraDocsApiTests(unittest.TestCase):
@@ -23,8 +26,10 @@ class InfraDocsApiTests(unittest.TestCase):
             "LLM_API_KEY": "",
         })
         self.env.start()
+        clear_api_knowledge_base_cache()
 
     def tearDown(self):
+        clear_api_knowledge_base_cache()
         self.env.stop()
         self.temp_dir.cleanup()
 
@@ -42,13 +47,25 @@ class InfraDocsApiTests(unittest.TestCase):
     def test_ask_rejects_empty_knowledge_base(self):
         empty_dir = tempfile.TemporaryDirectory()
         try:
+            clear_api_knowledge_base_cache()
             with patch.dict(os.environ, {"KNOWLEDGE_BASE_DIR": empty_dir.name}):
-                from fastapi import HTTPException
                 with self.assertRaises(HTTPException) as raised:
                     ask(AskRequest(question="How do I expand a storage pool?"))
                 self.assertEqual(raised.exception.status_code, 503)
         finally:
             empty_dir.cleanup()
+            clear_api_knowledge_base_cache()
+
+    def test_api_reuses_cached_knowledge_base(self):
+        first = get_api_knowledge_base()
+        second = get_api_knowledge_base()
+        self.assertIs(first, second)
+
+    def test_cache_clear_rebuilds_knowledge_base(self):
+        first = get_api_knowledge_base()
+        clear_api_knowledge_base_cache()
+        second = get_api_knowledge_base()
+        self.assertIsNot(first, second)
 
 
 if __name__ == "__main__":
