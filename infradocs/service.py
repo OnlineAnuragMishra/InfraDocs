@@ -8,9 +8,38 @@ from .core import KnowledgeBase, grounded_answer, load_documents
 load_dotenv()
 
 
+@lru_cache(maxsize=4)
+def _cached_api_knowledge_base(directory: str, chunk_size: int, overlap: int,
+                              retrieval_mode: str, collection_name: str,
+                              persist_dir: str) -> KnowledgeBase:
+    """Cache indexes by their effective configuration, not just by process."""
+    previous_mode = os.environ.get("RETRIEVAL_MODE")
+    previous_collection = os.environ.get("CHROMA_COLLECTION")
+    previous_persist = os.environ.get("CHROMA_PERSIST_DIR")
+    try:
+        os.environ["RETRIEVAL_MODE"] = retrieval_mode
+        os.environ["CHROMA_COLLECTION"] = collection_name
+        os.environ["CHROMA_PERSIST_DIR"] = persist_dir
+        return KnowledgeBase(
+            load_documents(Path(directory)),
+            chunk_size=chunk_size,
+            overlap=overlap,
+        )
+    finally:
+        for key, value in (
+            ("RETRIEVAL_MODE", previous_mode),
+            ("CHROMA_COLLECTION", previous_collection),
+            ("CHROMA_PERSIST_DIR", previous_persist),
+        ):
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
 def build_knowledge_base() -> KnowledgeBase:
     """Build a fresh index from the current environment and knowledge-base files."""
-    directory = Path(os.getenv("KNOWLEDGE_BASE_DIR", "data/knowledge_base"))
+    directory = str(Path(os.getenv("KNOWLEDGE_BASE_DIR", "data/knowledge_base")).resolve())
     return KnowledgeBase(
         load_documents(directory),
         chunk_size=int(os.getenv("CHUNK_SIZE", "180")),
@@ -18,15 +47,22 @@ def build_knowledge_base() -> KnowledgeBase:
     )
 
 
-@lru_cache(maxsize=1)
 def get_api_knowledge_base() -> KnowledgeBase:
-    """Return one index per API process; clear the cache after changing source data/config."""
-    return build_knowledge_base()
+    """Return a cached API index for the current data directory and retrieval settings."""
+    directory = str(Path(os.getenv("KNOWLEDGE_BASE_DIR", "data/knowledge_base")).resolve())
+    return _cached_api_knowledge_base(
+        directory,
+        int(os.getenv("CHUNK_SIZE", "180")),
+        int(os.getenv("CHUNK_OVERLAP", "30")),
+        os.getenv("RETRIEVAL_MODE", "semantic").lower(),
+        os.getenv("CHROMA_COLLECTION", "infradocs"),
+        os.getenv("CHROMA_PERSIST_DIR", ".chroma"),
+    )
 
 
 def clear_api_knowledge_base_cache() -> None:
-    """Clear the API index cache, for controlled reloads and isolated tests."""
-    get_api_knowledge_base.cache_clear()
+    """Clear cached API indexes after documents or configuration are changed."""
+    _cached_api_knowledge_base.cache_clear()
 
 
 def answer_question(question: str, kb: KnowledgeBase, top_k: int = 4,
